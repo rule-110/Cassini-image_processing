@@ -1,0 +1,75 @@
+# Cassini mouse brain section, 10 RNA rounds x 3 colours (30 genes), Andor Dragonfly 20x.
+# Images: one stitched CYX TIFF per round; {round} is replaced by the round number.
+images:
+  pattern: "/path/to/crop_non_fix/75_round_{round}_*.tif"
+
+output: "/path/to/output/sample75"
+
+pixel_size_um: 0.3015          # from the .ims extents (6498.9 um / 21558 px)
+
+# channel index in the TIFF (C axis)
+channels:
+  Cy5: 0
+  Cy3: 1
+  DAPI: 2
+  ATTO488: 3
+
+reference_round: 0             # all coordinates are reported in this round's frame
+
+registration:
+  channel: DAPI                # register on nuclei; see README for why not 488
+  patch: 512
+  step: 1000
+  min_std: 15                  # patches flatter than this (background) are ignored
+  coarse_downsample: 8
+  ransac_residual_px: 4
+
+detection:                     # FIJI "Find Maxima"-like, see cassini_seg/detection.py
+  base_prominence: 60
+  ladder: [90, 125, 150, 200, 300, 500]
+  match_radius_px: 2.1
+  tile: 2048
+  overlap: 64
+  workers: 8
+
+# prominence threshold applied when counting foci per cell
+thresholds:
+  default: {Cy5: 200, Cy3: 125, ATTO488: 125}
+  genes: {Slc17a7: 300}
+
+segmentation:
+  # nuclei: Cellpose on DAPI, nuclei expanded by nuclei.expand_um to approximate cells
+  # cyto:   Cellpose on a cell-body / membrane channel + DAPI (see cyto.channels)
+  mode: cyto
+  tile: 2048
+  overlap: 128
+  gpu: true
+  nuclei:                      # always run (nucleus_id of each focus / cell)
+    model: cyto3               # Cellpose 3 model; 'nuclei' also works
+    diameter_px: 24            # ~7 um nuclei at 0.3 um/px
+    expand_um: 3.0             # used in 'nuclei' mode only
+  cyto:
+    model: cyto3
+    diameter_px: 36            # ~11 um somata
+    require_nucleus: true      # drop cells that contain no DAPI nucleus
+    min_nucleus_overlap_px: 20
+    expand_um: 0               # optional extra dilation of the cell masks
+    # Cell-body signal: one or more sources, normalised and combined by maximum.
+    # Any round/channel works; rounds outside the gene panel are registered automatically.
+    # Use a membrane marker here if you have one (e.g. WGA, Na/K-ATPase).
+    channels:
+      - {round: 10, channel: Cy5, sigma: 2}                         # NeuN (neuronal somata)
+      - {round: 0, channel: ATTO488, invert: true, sigma: 2, weight: 0.7}  # autofluorescent neuropil; somata are dark
+
+# round -> {dye: gene}
+panel:
+  0: {ATTO488: Cbs,     Cy3: Prox1,   Cy5: Rbfox3}
+  1: {ATTO488: Meis2,   Cy3: Prdm8,   Cy5: Slc1a2}
+  2: {ATTO488: Rorb,    Cy3: Cux2,    Cy5: Gfap}
+  3: {ATTO488: Lamp5,   Cy3: Amigo2,  Cy5: Cldn11}
+  4: {ATTO488: Sox10,   Cy3: Reln,    Cy5: Mbp}
+  5: {ATTO488: Glra1,   Cy3: Fezf2,   Cy5: Gad2}
+  6: {ATTO488: Slc32a1, Cy3: Wfs1,    Cy5: Cnr1}
+  7: {ATTO488: Syt6,    Cy3: Foxp2,   Cy5: Ddn}
+  8: {ATTO488: Otof,    Cy3: Slc17a6, Cy5: Slc17a7}
+  9: {ATTO488: Penk,    Cy3: Ptgds,   Cy5: Sst}
