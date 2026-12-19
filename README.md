@@ -9,6 +9,12 @@ of tissue sections. It takes one stitched multichannel TIFF per imaging round an
   alone (nuclei expanded) when no marker was imaged,
 - a per-focus nucleus/cell assignment and a **cell × gene count matrix**.
 
+> **Original paper scripts.** The FIJI/Python workflow used for the Cassini paper is
+> still in this repository, unchanged: `convert_ims_to_tif.ijm`,
+> `crop_fiji_macro_from_tif.ijm`, `align_tifs.py` and `count_foci.ijm`. See
+> `README.txt`, and the `V1.0` tag for the published version. The `cassini_seg`
+> package below is a newer, end-to-end Python pipeline.
+
 ```
 round TIFFs (C,Y,X) ──► register (DAPI, affine) ──┐
           │                                       ├─► assign ─► cell_by_gene_counts.csv
