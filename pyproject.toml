@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cassini-seg"
+version = "0.1.0"
+description = "Foci detection, round registration and Cellpose segmentation for Cassini multi-round RCA imaging"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+  "numpy",
+  "scipy",
+  "pandas",
+  "scikit-image>=0.21",
+  "tifffile",
+  "imagecodecs",
+  "pyyaml",
+  "cellpose>=3,<4",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+cassini-seg = "cassini_seg.cli:main"
+
+[tool.setuptools]
+packages = ["cassini_seg"]
+
+[tool.pytest.ini_options]
+filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]
