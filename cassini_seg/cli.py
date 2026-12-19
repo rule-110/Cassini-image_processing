@@ -7,7 +7,7 @@ import time
 import numpy as np
 import pandas as pd
 
-from . import assignment, detection, registration, segmentation
+from . import assignment, detection, qc, registration, segmentation
 from .config import channel, foci_path, iter_panel, load_config, open_round, parse_roi, threshold
 
 FOCI_COLS = ["gene", "round", "dye", "x_px", "y_px", "intensity", "prominence_min"]
@@ -63,7 +63,9 @@ def step_segment(cfg, args):
     common = dict(tile=s["tile"], overlap=s["overlap"], gpu=s["gpu"], bbox=args.roi, log=log)
     n = s["nuclei"]
     log(f"nuclei: cellpose {n['model']} on DAPI, diameter {n['diameter_px']} px ...")
-    nuclei = segmentation.segment_nuclei(dapi, model_type=n["model"], diameter=n["diameter_px"], **common)
+    nuclei = segmentation.segment_nuclei(dapi, model_type=n["model"], diameter=n["diameter_px"],
+                                         eval_kw=_eval_kw(n), **common)
+    sources, n_before = None, None
     log(f"{nuclei.max()} nuclei")
     if mode == "nuclei":
         expand_px = n["expand_um"] / cfg["pixel_size_um"]
@@ -79,8 +81,10 @@ def step_segment(cfg, args):
                                                     invert=src.get("invert", False), sigma=src.get("sigma", 2.0),
                                                     weight=src.get("weight", 1.0)))
         log(f"cells: cellpose {c['model']} on {len(sources)} cell channel(s) + DAPI, diameter {c['diameter_px']} px ...")
-        cells = segmentation.segment_cells(dapi, sources, model_type=c["model"], diameter=c["diameter_px"], **common)
-        log(f"{cells.max()} cells")
+        cells = segmentation.segment_cells(dapi, sources, model_type=c["model"], diameter=c["diameter_px"],
+                                           eval_kw=_eval_kw(c), **common)
+        n_before = int(cells.max())
+        log(f"{n_before} cells")
         if c.get("require_nucleus", True):
             cells = segmentation.drop_cells_without_nucleus(cells, nuclei, c.get("min_nucleus_overlap_px", 20))
             log(f"{cells.max()} cells contain a nucleus")
@@ -91,9 +95,17 @@ def step_segment(cfg, args):
     kw = dict(compression="zlib", tile=(1024, 1024))
     tifffile.imwrite(os.path.join(out, "nuclei_labels.tif"), nuclei, **kw)
     tifffile.imwrite(os.path.join(out, "cell_labels.tif"), cells, **kw)
-    segmentation.cell_table(nuclei, cells, cfg["pixel_size_um"]).to_csv(os.path.join(out, "cells.csv"), index=False)
+    table = segmentation.cell_table(nuclei, cells, cfg["pixel_size_um"])
+    table.to_csv(os.path.join(out, "cells.csv"), index=False)
     with open(os.path.join(out, "params.json"), "w") as fh:
         json.dump(dict(s, roi=args.roi), fh, indent=1)
+    m = qc.run(out, dapi, nuclei, cells, table, cfg["pixel_size_um"], sources, n_before, bbox=args.roi)
+    log(f"QC: {m['n_cells']} cells, {m['frac_nuclei_inside_a_cell']:.0%} of nuclei inside a cell, "
+        f"median cell area {m['cell_area_um2_quantiles'].get(50)} um2 -> {os.path.join(out, 'qc')}")
+
+
+def _eval_kw(section):
+    return {k: section.get(k) for k in ("flow_threshold", "cellprob_threshold")}
 
 
 def step_assign(cfg, args):
@@ -105,10 +117,8 @@ def step_assign(cfg, args):
     transforms = registration.load_transforms(cfg)
     px = cfg["pixel_size_um"]
     # chance level: fraction of tissue covered by cells (tissue = closed neighbourhood of nuclei)
-    from scipy import ndimage as ndi
     small = cells[::16, ::16] > 0
-    tissue = ndi.binary_closing(ndi.binary_dilation(small, iterations=6), iterations=10)
-    chance = float(small.sum() / max(tissue.sum(), 1))
+    chance = float(small.sum() / max(qc.tissue_mask(small, 6).sum(), 1))
     counts, stats = {}, []
     for r, dye, gene in iter_panel(cfg, args.rounds):
         df = pd.read_csv(foci_path(cfg, gene, r, dye))
@@ -137,7 +147,7 @@ def step_assign(cfg, args):
     m.index.name = "cell_id"
     m.to_csv(os.path.join(cfg["output"], "cell_by_gene_counts.csv"))
     pd.DataFrame(stats).to_csv(os.path.join(cfg["output"], "assignment_stats.csv"), index=False)
-    low = [s["gene"] for s in stats if s["frac_in_cell"] < chance * 1.2]
+    low = [s["gene"] for s in stats if s["frac_in_cell"] < chance + 0.1]
     if low:
         log(f"WARNING: foci of {', '.join(low)} are barely enriched in cells: check registration/thresholds")
 
@@ -147,12 +157,23 @@ STEPS = {"register": step_register, "detect": step_detect, "segment": step_segme
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="cassini-seg", description=__doc__)
-    ap.add_argument("step", choices=list(STEPS) + ["run"])
-    ap.add_argument("--config", required=True)
+    ap.add_argument("step", choices=list(STEPS) + ["run", "make-demo", "evaluate-demo"])
+    ap.add_argument("--config", help="pipeline YAML config (not needed for make-demo)")
+    ap.add_argument("--out", default="demo", help="make-demo: folder for the synthetic dataset")
     ap.add_argument("--roi", type=parse_roi, help="y0,y1,x0,x1 in reference-round pixels (for testing)")
     ap.add_argument("--rounds", type=lambda s: [int(v) for v in s.split(",")], help="e.g. 0,1,2")
     ap.add_argument("--overwrite", action="store_true", help="redo detection even if output exists")
     args = ap.parse_args(argv)
+    if args.step == "make-demo":
+        from .synthetic import make_demo
+        log(f"synthetic dataset written; run it with:  cassini-seg run --config {make_demo(args.out)}")
+        return
+    if args.step == "evaluate-demo":
+        from .evaluate import evaluate
+        print(json.dumps(evaluate(args.out), indent=1))
+        return
+    if not args.config:
+        ap.error("--config is required")
     cfg = load_config(args.config)
     for name in (list(STEPS) if args.step == "run" else [args.step]):
         STEPS[name](cfg, args)

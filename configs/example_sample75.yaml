@@ -39,27 +39,24 @@ thresholds:
 
 segmentation:
   # nuclei: Cellpose on DAPI, nuclei expanded by nuclei.expand_um to approximate cells
-  # cyto:   Cellpose on a cell-body / membrane channel + DAPI (see cyto.channels)
-  mode: cyto
+  # cyto:   Cellpose on a cell-body / membrane marker + DAPI  (see example_membrane_marker.yaml)
+  mode: nuclei                 # sample 75 has no cell marker
   tile: 2048
   overlap: 128
   gpu: true
-  nuclei:                      # always run (nucleus_id of each focus / cell)
+  nuclei:
     model: cyto3               # Cellpose 3 model; 'nuclei' also works
     diameter_px: 24            # ~7 um nuclei at 0.3 um/px
-    expand_um: 3.0             # used in 'nuclei' mode only
-  cyto:
-    model: cyto3
-    diameter_px: 36            # ~11 um somata
-    require_nucleus: true      # drop cells that contain no DAPI nucleus
-    min_nucleus_overlap_px: 20
-    expand_um: 0               # optional extra dilation of the cell masks
-    # Cell-body signal: one or more sources, normalised and combined by maximum.
-    # Any round/channel works; rounds outside the gene panel are registered automatically.
-    # Use a membrane marker here if you have one (e.g. WGA, Na/K-ATPase).
-    channels:
-      - {round: 10, channel: Cy5, sigma: 2}                         # NeuN (neuronal somata)
-      - {round: 0, channel: ATTO488, invert: true, sigma: 2, weight: 0.7}  # autofluorescent neuropil; somata are dark
+    expand_um: 3.0
+  # Without a membrane marker, 'cyto' mode can still use surrogate cell-body signals, e.g.
+  #   NeuN (round 10, Cy5) and inverted 488 autofluorescence (neuropil bright, somata dark):
+  # cyto:
+  #   model: cyto3
+  #   diameter_px: 36
+  #   require_nucleus: true
+  #   channels:
+  #     - {round: 10, channel: Cy5, sigma: 2}
+  #     - {round: 0, channel: ATTO488, invert: true, sigma: 2, weight: 0.7}
 
 # round -> {dye: gene}
 panel:

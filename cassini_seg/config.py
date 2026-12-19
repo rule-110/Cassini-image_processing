@@ -16,6 +16,9 @@ def load_config(path):
 
 
 def round_file(cfg, r):
+    files = cfg["images"].get("files") or {}
+    if r in files or str(r) in files:  # explicit file, e.g. a marker imaged separately
+        return files.get(r, files.get(str(r)))
     pattern = cfg["images"]["pattern"].format(round=r)
     files = [f for f in sorted(glob.glob(pattern)) if not os.path.basename(f).startswith("._")]
     if len(files) != 1:

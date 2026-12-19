@@ -27,3 +27,6 @@ cassini-seg = "cassini_seg.cli:main"
 
 [tool.setuptools]
 packages = ["cassini_seg"]
+
+[tool.pytest.ini_options]
+filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]

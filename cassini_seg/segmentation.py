@@ -6,6 +6,8 @@ Two modes:
           combined) together with DAPI. Nuclei are segmented as well and each cell
           is linked to the nucleus it overlaps most.
 """
+import os
+
 import numpy as np
 import pandas as pd
 from scipy import ndimage as ndi
@@ -57,14 +59,22 @@ class CellChannel:
         return self.weight * (1 - v if self.invert else v)
 
 
-def _tiled_cellpose(shape, get_input, channels, model_type, diameter, tile, overlap, gpu, bbox,
-                    keep_tile, log):
-    """Run Cellpose on overlapping tiles; a mask belongs to the tile whose core holds its centroid."""
+def make_model(model, gpu=True):
+    """A built-in Cellpose model name (cyto3, nuclei, ...) or the path of a custom-trained model."""
     from cellpose import models
 
+    if os.path.exists(str(model)):
+        return models.CellposeModel(gpu=gpu, pretrained_model=str(model))
+    return models.CellposeModel(gpu=gpu, model_type=model)
+
+
+def _tiled_cellpose(shape, get_input, channels, model_type, diameter, tile, overlap, gpu, bbox,
+                    keep_tile, log, eval_kw=None):
+    """Run Cellpose on overlapping tiles; a mask belongs to the tile whose core holds its centroid."""
     H, W = shape
     Y0, Y1, X0, X1 = bbox if bbox else (0, H, 0, W)
-    model = models.Cellpose(gpu=gpu, model_type=model_type)
+    model = make_model(model_type, gpu)
+    eval_kw = {k: v for k, v in (eval_kw or {}).items() if v is not None}
     labels = np.zeros((H, W), np.uint32)
     next_id = 1
     for y in range(Y0, Y1, tile):
@@ -75,7 +85,7 @@ def _tiled_cellpose(shape, get_input, channels, model_type, diameter, tile, over
                 continue
             img = get_input(ya, yb, xa, xb)
             kw = dict(channel_axis=0) if img.ndim == 3 else {}
-            mask, *_ = model.eval(img, diameter=diameter, channels=channels, **kw)
+            mask = model.eval(img, diameter=diameter, channels=channels, **kw, **eval_kw)[0]
             if mask.max() == 0:
                 continue
             p = pd.DataFrame(regionprops_table(mask, properties=("label", "centroid")))
@@ -97,20 +107,23 @@ def _dapi_gate(dapi, skip_below):
 
 
 def segment_nuclei(dapi, model_type="cyto3", diameter=24, tile=2048, overlap=128, gpu=True,
-                   bbox=None, skip_below=None, log=print):
+                   bbox=None, skip_below=None, log=print, eval_kw=None):
     return _tiled_cellpose(dapi.shape, lambda ya, yb, xa, xb: np.asarray(dapi[ya:yb, xa:xb]), [0, 0],
-                           model_type, diameter, tile, overlap, gpu, bbox, _dapi_gate(dapi, skip_below), log)
+                           model_type, diameter, tile, overlap, gpu, bbox, _dapi_gate(dapi, skip_below), log,
+                           eval_kw)
+
+
+def cell_input(dapi, sources, ya, yb, xa, xb):
+    """(2, Y, X) Cellpose input: combined cell-body signal and DAPI."""
+    cyto = np.max([s.tile(ya, yb, xa, xb) for s in sources], axis=0)
+    return np.stack([cyto, np.asarray(dapi[ya:yb, xa:xb], np.float32)])
 
 
 def segment_cells(dapi, sources, model_type="cyto3", diameter=36, tile=2048, overlap=128, gpu=True,
-                  bbox=None, skip_below=None, log=print):
+                  bbox=None, skip_below=None, log=print, eval_kw=None):
     """Cellpose with a cell-body channel (max of `sources`, list of CellChannel) and DAPI as nuclei."""
-    def get_input(ya, yb, xa, xb):
-        cyto = np.max([s.tile(ya, yb, xa, xb) for s in sources], axis=0)
-        return np.stack([cyto, np.asarray(dapi[ya:yb, xa:xb], np.float32)])
-
-    return _tiled_cellpose(dapi.shape, get_input, [1, 2], model_type, diameter, tile, overlap, gpu, bbox,
-                           _dapi_gate(dapi, skip_below), log)
+    return _tiled_cellpose(dapi.shape, lambda *b: cell_input(dapi, sources, *b), [1, 2], model_type, diameter,
+                           tile, overlap, gpu, bbox, _dapi_gate(dapi, skip_below), log, eval_kw)
 
 
 def relabel(labels):

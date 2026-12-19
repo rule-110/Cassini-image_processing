@@ -6,3 +6,4 @@ __pycache__/
 *.ims
 output/
 configs/local_*.yaml
+demo/
